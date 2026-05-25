@@ -6,7 +6,7 @@ use axum::middleware::{self, Next};
 use axum::response::Response;
 use sqlx::PgPool;
 
-use crate::routes;
+use crate::{routes};
 
 pub fn create_app(pool: PgPool) -> Router {
     routes::router()
@@ -24,11 +24,10 @@ async fn log_request(request: Request, next: Next) -> Response {
 
     tracing::info!(
         target: "rufus::http",
-        "{:?}  {} {} {}",
-        elapsed,
-        method,
-        path,
-        response.status().as_u16(),
+        method = %method,
+        path = %path,
+        status = response.status().as_u16(),
+        elapsed_secs = elapsed.as_secs_f64(),
     );
 
     response

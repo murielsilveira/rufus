@@ -1,4 +1,5 @@
 use std::fmt;
+use std::time::Duration;
 
 use chrono::SecondsFormat;
 use nu_ansi_term::{Color, Style};
@@ -10,6 +11,8 @@ use tracing_subscriber::registry::LookupSpan;
 
 const DEFAULT_LOG_FILTER: &str = "info,sqlx::query=trace";
 const LABEL_WIDTH: usize = 4;
+const TIMED_LABEL_WIDTH: usize = 7;
+const DURATION_WIDTH: usize = 8; // "999.22ms"
 
 pub fn init() {
     let env_filter =
@@ -34,20 +37,32 @@ where
         writer: Writer<'_>,
         event: &Event<'_>,
     ) -> fmt::Result {
-        if event.metadata().target() == "sqlx::query" {
-            return format_sql_query(writer, event);
+        match event.metadata().target() {
+            "sqlx::query" => format_sql_query(writer, event),
+            "rufus::http" => format_http_request(writer, event),
+            _ => format_default(ctx, writer, event),
         }
-
-        if event.metadata().target() == "rufus::http" {
-            return format_http_request(writer, event);
-        }
-
-        format_default(ctx, writer, event)
     }
 }
 
 fn timestamp() -> String {
     chrono::Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+}
+
+fn format_ms(duration: Duration) -> String {
+    format!("{:.2}ms", duration.as_secs_f64() * 1000.0)
+}
+
+fn format_timed_line(label: &str, duration: Duration, rest: &str) -> String {
+    let ms = format_ms(duration);
+
+    if ms.len() > DURATION_WIDTH {
+        format!("{label}  {ms} {rest}")
+    } else if ms.len() == DURATION_WIDTH {
+        format!("{label} {ms} {rest}")
+    } else {
+        format!("{label:<width$}{ms:<7}{rest}", width = TIMED_LABEL_WIDTH)
+    }
 }
 
 fn level_color(level: tracing::Level) -> Color {
@@ -65,39 +80,21 @@ fn write_timestamp(writer: &mut Writer<'_>) -> fmt::Result {
         let style = Style::new().dimmed();
         write!(
             writer,
-            "{}{}{}  ",
+            "{}{}{} ",
             style.prefix(),
             timestamp(),
             style.suffix()
         )
     } else {
-        write!(writer, "{}  ", timestamp())
+        write!(writer, "{} ", timestamp())
     }
 }
 
-fn write_label(writer: &mut Writer<'_>, label: &str, color: Color) -> fmt::Result {
-    let padded = format!("{label:width$}", width = LABEL_WIDTH);
+fn write_colored_line(writer: &mut Writer<'_>, line: &str, color: Color) -> fmt::Result {
     if writer.has_ansi_escapes() {
-        write!(writer, "{}", color.paint(padded))
+        writeln!(writer, "{}", color.paint(line))
     } else {
-        write!(writer, "{padded}")
-    }
-}
-
-fn write_log_line(
-    writer: &mut Writer<'_>,
-    label: &str,
-    label_color: Color,
-    body: &str,
-    body_color: Color,
-) -> fmt::Result {
-    write_timestamp(writer)?;
-    write_label(writer, label, label_color)?;
-    write!(writer, " ")?;
-    if writer.has_ansi_escapes() {
-        writeln!(writer, "{}", body_color.paint(body))
-    } else {
-        writeln!(writer, "{body}")
+        writeln!(writer, "{line}")
     }
 }
 
@@ -118,20 +115,19 @@ where
     };
 
     let level = *event.metadata().level();
-    let label = level.as_str();
     let target = event.metadata().target();
     let color = level_color(level);
 
     write_timestamp(&mut writer)?;
-    write_label(&mut writer, label, color)?;
-    write!(writer, " ")?;
 
+    let label = format!("{:<width$}", level.as_str(), width = LABEL_WIDTH);
     if writer.has_ansi_escapes() {
+        write!(writer, "{}", color.paint(label))?;
         let dimmed = Style::new().dimmed();
-        write!(writer, "{}{} ", dimmed.paint(target), dimmed.paint(":"))?;
+        write!(writer, " {}{} ", dimmed.paint(target), dimmed.paint(":"))?;
         writeln!(writer, "{}", color.paint(message))
     } else {
-        writeln!(writer, "{target}: {message}")
+        writeln!(writer, "{label} {target}: {message}")
     }
 }
 
@@ -139,6 +135,7 @@ fn format_sql_query(mut writer: Writer<'_>, event: &Event<'_>) -> fmt::Result {
     let mut visitor = SqlxQueryVisitor::default();
     event.record(&mut visitor);
 
+    let duration = sql_duration(&visitor);
     let statement = visitor
         .statement
         .or(visitor.summary)
@@ -149,23 +146,66 @@ fn format_sql_query(mut writer: Writer<'_>, event: &Event<'_>) -> fmt::Result {
         return Ok(());
     };
 
-    let elapsed = visitor.elapsed.unwrap_or_else(|| "?".to_string());
-    let body = format!("{elapsed}  {statement}");
-    let color = Color::Cyan;
-
-    write_log_line(&mut writer, "SQL", color, &body, color)
+    write_timestamp(&mut writer)?;
+    write_colored_line(
+        &mut writer,
+        &format_timed_line("SQL", duration, &statement),
+        Color::Cyan,
+    )
 }
 
 fn format_http_request(mut writer: Writer<'_>, event: &Event<'_>) -> fmt::Result {
-    let mut visitor = MessageVisitor::default();
+    let mut visitor = HttpRequestVisitor::default();
     event.record(&mut visitor);
 
-    let Some(message) = visitor.message else {
+    let (Some(method), Some(path), Some(status), Some(elapsed_secs)) = (
+        visitor.method,
+        visitor.path,
+        visitor.status,
+        visitor.elapsed_secs,
+    ) else {
         return Ok(());
     };
 
-    let color = Color::Yellow;
-    write_log_line(&mut writer, "HTTP", color, &message, color)
+    let rest = format!("{method} {path} {status}");
+    write_timestamp(&mut writer)?;
+    write_colored_line(
+        &mut writer,
+        &format_timed_line("HTTP", Duration::from_secs_f64(elapsed_secs), &rest),
+        Color::Yellow,
+    )
+}
+
+fn sql_duration(visitor: &SqlxQueryVisitor) -> Duration {
+    if let Some(secs) = visitor.elapsed_secs {
+        return Duration::from_secs_f64(secs);
+    }
+
+    visitor
+        .elapsed
+        .as_deref()
+        .map(parse_duration)
+        .unwrap_or_default()
+}
+
+fn parse_duration(raw: &str) -> Duration {
+    if let Some(stripped) = raw.strip_suffix("ms") {
+        if let Ok(ms) = stripped.trim().parse::<f64>() {
+            return Duration::from_secs_f64(ms / 1000.0);
+        }
+    }
+
+    if let Some(stripped) = raw.strip_suffix("µs").or_else(|| raw.strip_suffix("us")) {
+        if let Ok(us) = stripped.trim().parse::<f64>() {
+            return Duration::from_secs_f64(us / 1_000_000.0);
+        }
+    }
+
+    if let Ok(secs) = raw.trim().parse::<f64>() {
+        return Duration::from_secs_f64(secs);
+    }
+
+    Duration::default()
 }
 
 #[derive(Default)]
@@ -182,10 +222,63 @@ impl tracing::field::Visit for MessageVisitor {
 }
 
 #[derive(Default)]
+struct HttpRequestVisitor {
+    method: Option<String>,
+    path: Option<String>,
+    status: Option<u16>,
+    elapsed_secs: Option<f64>,
+}
+
+impl tracing::field::Visit for HttpRequestVisitor {
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        match field.name() {
+            "method" => self.method = Some(value.to_string()),
+            "path" => self.path = Some(value.to_string()),
+            _ => {}
+        }
+    }
+
+    fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
+        if field.name() == "status" {
+            self.status = Some(value as u16);
+        }
+    }
+
+    fn record_f64(&mut self, field: &tracing::field::Field, value: f64) {
+        if field.name() == "elapsed_secs" {
+            self.elapsed_secs = Some(value);
+        }
+    }
+
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        match field.name() {
+            "method" if self.method.is_none() => {
+                self.method = Some(format!("{value:?}").trim_matches('"').to_string());
+            }
+            "path" if self.path.is_none() => {
+                self.path = Some(format!("{value:?}").trim_matches('"').to_string());
+            }
+            "status" if self.status.is_none() => {
+                if let Ok(status) = format!("{value:?}").trim_matches('"').parse() {
+                    self.status = Some(status);
+                }
+            }
+            "elapsed_secs" if self.elapsed_secs.is_none() => {
+                if let Ok(secs) = format!("{value:?}").trim_matches('"').parse() {
+                    self.elapsed_secs = Some(secs);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Default)]
 struct SqlxQueryVisitor {
     summary: Option<String>,
     statement: Option<String>,
     elapsed: Option<String>,
+    elapsed_secs: Option<f64>,
 }
 
 impl tracing::field::Visit for SqlxQueryVisitor {
@@ -193,8 +286,13 @@ impl tracing::field::Visit for SqlxQueryVisitor {
         match field.name() {
             "summary" => self.summary = Some(value.to_string()),
             "db.statement" => self.statement = Some(value.to_string()),
-            "elapsed" => self.elapsed = Some(value.to_string()),
             _ => {}
+        }
+    }
+
+    fn record_f64(&mut self, field: &tracing::field::Field, value: f64) {
+        if field.name() == "elapsed_secs" {
+            self.elapsed_secs = Some(value);
         }
     }
 
@@ -211,5 +309,30 @@ impl tracing::field::Visit for SqlxQueryVisitor {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timed_line_matches_examples() {
+        assert_eq!(
+            format_timed_line("SQL", Duration::from_secs_f64(0.00317), "SELECT 1"),
+            "SQL    3.17ms SELECT 1"
+        );
+        assert_eq!(
+            format_timed_line("HTTP", Duration::from_secs_f64(0.00509), "GET / 200"),
+            "HTTP   5.09ms GET / 200"
+        );
+        assert_eq!(
+            format_timed_line("HTTP", Duration::from_secs_f64(0.99922), "GET / 200"),
+            "HTTP 999.22ms GET / 200"
+        );
+        assert_eq!(
+            format_timed_line("SQL", Duration::from_secs_f64(1.00022), "SELECT 1"),
+            "SQL  1000.22ms SELECT 1"
+        );
     }
 }
