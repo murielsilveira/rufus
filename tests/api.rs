@@ -24,7 +24,7 @@ async fn setup() -> (TestServer, PgPool, MutexGuard<'static, ()>) {
 }
 
 async fn reset_db(pool: &PgPool) {
-    sqlx::query("TRUNCATE boards RESTART IDENTITY CASCADE")
+    sqlx::query("TRUNCATE tasks, columns, boards RESTART IDENTITY")
         .execute(pool)
         .await
         .expect("failed to reset database");
@@ -146,7 +146,7 @@ async fn columns_on_board() {
 }
 
 #[tokio::test]
-async fn board_delete_cascades_columns_and_tasks() {
+async fn board_delete_removes_columns_and_tasks() {
     let (server, _pool, _guard) = setup().await;
 
     let response = server

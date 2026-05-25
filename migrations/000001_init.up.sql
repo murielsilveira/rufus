@@ -7,7 +7,7 @@ CREATE TABLE boards (
 
 CREATE TABLE columns (
     id SERIAL PRIMARY KEY,
-    board_id INTEGER NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+    board_id INTEGER NOT NULL REFERENCES boards(id),
     name TEXT NOT NULL,
     position INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -15,7 +15,7 @@ CREATE TABLE columns (
 
 CREATE TABLE tasks (
     id SERIAL PRIMARY KEY,
-    column_id INTEGER NOT NULL REFERENCES columns(id) ON DELETE CASCADE,
+    column_id INTEGER NOT NULL REFERENCES columns(id),
     title TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
     position INTEGER NOT NULL DEFAULT 0,

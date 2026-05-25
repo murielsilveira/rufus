@@ -1,10 +1,9 @@
-use rufus::{config::Config, create_app, db};
+use rufus::{config::Config, create_app, db, logging};
 
 #[tokio::main]
 async fn main() {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    dotenvy::dotenv().ok();
+    logging::init();
 
     let config = Config::from_env().expect("failed to load config");
     let pool = db::connect(&config.database_url)

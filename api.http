@@ -1,0 +1,113 @@
+@baseUrl = http://localhost:9001
+@boardId = 1
+@columnId = 1
+@taskId = 1
+
+###
+# Boards
+###
+
+###
+# List boards
+GET {{baseUrl}}/api/v1/boards
+
+###
+# Get board
+GET {{baseUrl}}/api/v1/boards/{{boardId}}
+
+###
+# Create board
+POST {{baseUrl}}/api/v1/boards
+Content-Type: application/json
+
+{
+  "name": "Sprint Board"
+}
+
+###
+# Update board
+PATCH {{baseUrl}}/api/v1/boards/{{boardId}}
+Content-Type: application/json
+
+{
+  "name": "Renamed Board"
+}
+
+###
+# Delete board
+DELETE {{baseUrl}}/api/v1/boards/{{boardId}}
+
+###
+# Columns
+###
+
+###
+# List columns on board
+GET {{baseUrl}}/api/v1/boards/{{boardId}}/columns
+
+###
+# Get column
+GET {{baseUrl}}/api/v1/columns/{{columnId}}
+
+###
+# Create column on board
+POST {{baseUrl}}/api/v1/boards/{{boardId}}/columns
+Content-Type: application/json
+
+{
+  "name": "Todo",
+  "position": 0
+}
+
+###
+# Update column
+PATCH {{baseUrl}}/api/v1/columns/{{columnId}}
+Content-Type: application/json
+
+{
+  "name": "In Progress",
+  "position": 1
+}
+
+###
+# Delete column
+DELETE {{baseUrl}}/api/v1/columns/{{columnId}}
+
+###
+# Tasks
+###
+
+###
+# List tasks in column
+GET {{baseUrl}}/api/v1/columns/{{columnId}}/tasks
+
+###
+# Get task
+GET {{baseUrl}}/api/v1/tasks/{{taskId}}
+
+###
+# Create task in column
+POST {{baseUrl}}/api/v1/columns/{{columnId}}/tasks
+Content-Type: application/json
+
+{
+  "title": "Fix login bug",
+  "description": "Users cannot sign in with OAuth",
+  "position": 0
+}
+
+###
+# Update task
+PATCH {{baseUrl}}/api/v1/tasks/{{taskId}}
+Content-Type: application/json
+
+{
+  "column_id": 2,
+  "title": "Fix login bug (done)",
+  "description": "Resolved in PR #42",
+  "position": 0
+}
+
+###
+# Delete task
+DELETE {{baseUrl}}/api/v1/tasks/{{taskId}}

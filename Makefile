@@ -3,7 +3,7 @@
 -include .env
 export
 
-.PHONY: db-setup db-reset migrate
+.PHONY: db-setup db-reset migrate migrate-down
 
 db-setup:
 	createdb rufus_dev 2>/dev/null || true
@@ -16,3 +16,6 @@ db-reset:
 
 migrate:
 	cargo run --bin migrate
+
+migrate-down:
+	cargo run --bin migrate -- down
