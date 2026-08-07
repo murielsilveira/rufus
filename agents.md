@@ -18,7 +18,7 @@
 ## Database
 
 - No `ON DELETE CASCADE`. Delete descendants in app code (transaction) — see `boards/db.rs`, `columns/db.rs`.
-- New schema: paired migration `00000N_*.up.sql` + `.down.sql`. Never run from `main.rs` — user runs `make migrate`.
+- New schema: paired migration `YYYYMMDDHHMMSS_*.up.sql` + `.down.sql` (UTC timestamp prefix). Never run from `main.rs` — user runs `make migrate`.
 
 ## Tests
 
